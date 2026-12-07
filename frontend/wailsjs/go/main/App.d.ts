@@ -4,4 +4,10 @@ import {main} from '../models';
 
 export function GetStartupFile():Promise<main.StartupFile>;
 
+export function OpenFile():Promise<main.StartupFile>;
+
+export function Quit():Promise<void>;
+
 export function SaveFile(arg1:string,arg2:string):Promise<void>;
+
+export function SaveFileAs(arg1:string):Promise<string>;

@@ -6,6 +6,18 @@ export function GetStartupFile() {
   return window['go']['main']['App']['GetStartupFile']();
 }
 
+export function OpenFile() {
+  return window['go']['main']['App']['OpenFile']();
+}
+
+export function Quit() {
+  return window['go']['main']['App']['Quit']();
+}
+
 export function SaveFile(arg1, arg2) {
   return window['go']['main']['App']['SaveFile'](arg1, arg2);
+}
+
+export function SaveFileAs(arg1) {
+  return window['go']['main']['App']['SaveFileAs'](arg1);
 }

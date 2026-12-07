@@ -22,13 +22,20 @@
   // Wails generates these files from the bound Go methods. Importing the
   // generated functions keeps the frontend contract in sync with app.go and
   // avoids scattering `window.go...` calls through the UI code.
-  import { GetStartupFile, SaveFile } from '../wailsjs/go/main/App.js'
+  import {
+    GetStartupFile,
+    OpenFile,
+    Quit,
+    SaveFile,
+    SaveFileAs
+  } from '../wailsjs/go/main/App.js'
   import { BrowserOpenURL, EventsOff, EventsOn } from '../wailsjs/runtime/runtime.js'
 
   // Non-reactive DOM/editor handles. They are deliberately plain variables
   // because the template never renders them.
   let editorHost
   let view
+  let fileMenuRef
 
   // Svelte 5 runes are the native reactivity here: no stores, no state
   // manager. `content` is the mirror of the CodeMirror document.
@@ -39,6 +46,7 @@
   let loadError = $state('')
   let saveError = $state('')
   let previewOpen = $state(false)
+  let fileMenuOpen = $state(false)
 
   // Everything the status bar needs is derived from the state above.
   let dirty = $derived(content !== savedContent)
@@ -141,16 +149,35 @@
       void loadStartupFile()
     })
 
-    // Ctrl+S on Windows/Linux, Cmd+S on macOS. A window-level listener means
-    // the shortcut still works when focus is outside the editor (for example
-    // after clicking the status bar).
+    // Ctrl/Cmd+O to open, Ctrl/Cmd+S to save, Ctrl/Cmd+Shift+S to save as,
+    // Escape to close the File menu.
     const onKeyDown = (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (event.key === 'Escape' && fileMenuOpen) {
+        fileMenuOpen = false
+        return
+      }
+
+      if (!(event.ctrlKey || event.metaKey)) return
+
+      const key = event.key.toLowerCase()
+      if (key === 'o') {
+        event.preventDefault()
+        void openFile()
+      } else if (key === 's' && event.shiftKey) {
+        event.preventDefault()
+        void saveFileAs()
+      } else if (key === 's') {
         event.preventDefault()
         void saveFile()
       }
     }
+    const onPointerDown = (event) => {
+      if (fileMenuOpen && fileMenuRef && !fileMenuRef.contains(event.target)) {
+        fileMenuOpen = false
+      }
+    }
     window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
 
     // Svelte runs this cleanup when the component is destroyed. The root
     // component normally lives for the whole process, but keeping cleanup here
@@ -158,6 +185,7 @@
     // hot reload.
     return () => {
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
       EventsOff('file:opened')
       view?.destroy()
       view = undefined
@@ -265,15 +293,35 @@
     }
   }
 
+  async function openFile() {
+    fileMenuOpen = false
+    loadError = ''
+    saveError = ''
+
+    try {
+      const file = await OpenFile()
+      if (!file?.path) return
+
+      const text = file.content ?? ''
+      filePath = file.path
+      savedContent = text
+      setEditorContent(text)
+      view?.focus()
+    } catch (err) {
+      loadError = errorText(err)
+    }
+  }
+
   /**
    * Persist the current buffer through the bound Go method. The UI never
    * touches the filesystem directly.
    */
   async function saveFile() {
+    fileMenuOpen = false
     if (saving) return
 
     if (!filePath) {
-      saveError = 'No file is open. Launch Scribe with a Markdown file.'
+      await saveFileAs()
       return
     }
 
@@ -295,6 +343,33 @@
     }
   }
 
+  async function saveFileAs() {
+    fileMenuOpen = false
+    if (saving) return
+
+    saving = true
+    saveError = ''
+
+    const snapshot = content
+
+    try {
+      const chosenPath = await SaveFileAs(snapshot)
+      if (!chosenPath) return
+
+      filePath = chosenPath
+      savedContent = snapshot
+    } catch (err) {
+      saveError = errorText(err)
+    } finally {
+      saving = false
+    }
+  }
+
+  function exitApp() {
+    fileMenuOpen = false
+    Quit()
+  }
+
   // Wails rejects with the Go error string. Accept Error objects too so this
   // helper also behaves sensibly during browser-only development.
   function errorText(err) {
@@ -304,6 +379,40 @@
 
 <div class="app">
   <header class="bar">
+    <div class="menu" bind:this={fileMenuRef}>
+      <button
+        class="menu-trigger"
+        class:open={fileMenuOpen}
+        type="button"
+        onclick={() => (fileMenuOpen = !fileMenuOpen)}
+        aria-haspopup="menu"
+        aria-expanded={fileMenuOpen}
+      >
+        File
+      </button>
+
+      {#if fileMenuOpen}
+        <div class="menu-dropdown" role="menu" aria-label="File menu">
+          <button class="menu-item" type="button" role="menuitem" onclick={openFile}>
+            <span>Open…</span>
+            <span class="menu-shortcut">Ctrl/Cmd+O</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" onclick={saveFile}>
+            <span>Save</span>
+            <span class="menu-shortcut">Ctrl/Cmd+S</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" onclick={saveFileAs}>
+            <span>Save As…</span>
+            <span class="menu-shortcut">Ctrl/Cmd+Shift+S</span>
+          </button>
+          <div class="menu-divider" role="separator"></div>
+          <button class="menu-item" type="button" role="menuitem" onclick={exitApp}>
+            <span>Exit</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+
     <div class="file" title={filePath || 'No file open'}>
       <span class="dot" class:active={filePath}></span>
       <span class="name">{fileName}</span>
@@ -376,6 +485,87 @@
     font-size: 12px;
     color: #a9afba;
     user-select: none;
+  }
+
+  .menu {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .menu-trigger {
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid #343a46;
+    border-radius: 6px;
+    background: #22262f;
+    color: #e3e6eb;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .menu-trigger:hover,
+  .menu-trigger.open {
+    background: #2a2f3a;
+    border-color: #464e5e;
+  }
+
+  .menu-trigger:focus-visible {
+    outline: 2px solid #6fb3ff;
+    outline-offset: 1px;
+  }
+
+  .menu-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 50;
+    min-width: 210px;
+    padding: 4px;
+    border: 1px solid #343a46;
+    border-radius: 8px;
+    background: #1f232b;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  .menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #e3e6eb;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .menu-item:hover,
+  .menu-item:focus-visible {
+    background: #2d4a6b;
+    color: #ffffff;
+    outline: none;
+  }
+
+  .menu-shortcut {
+    color: #8b93a2;
+    font-size: 11px;
+  }
+
+  .menu-item:hover .menu-shortcut,
+  .menu-item:focus-visible .menu-shortcut {
+    color: #cfe3ff;
+  }
+
+  .menu-divider {
+    height: 1px;
+    margin: 4px 6px;
+    background: #2f3542;
   }
 
   .file {

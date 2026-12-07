@@ -63,6 +63,96 @@ func (a *App) GetStartupFile() (StartupFile, error) {
 		return StartupFile{}, nil
 	}
 
+	return readFile(path)
+}
+
+// OpenFile shows a native file-open dialog filtered to Markdown files and
+// returns the selected file's path and content. An empty StartupFile is
+// returned if the user cancels the dialog.
+func (a *App) OpenFile() (StartupFile, error) {
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+
+	if ctx == nil {
+		return StartupFile{}, errors.New("application context is not ready")
+	}
+
+	path, err := runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{
+		Title: "Open Markdown File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Markdown Files (*.md, *.markdown)", Pattern: "*.md;*.markdown"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return StartupFile{}, fmt.Errorf("cannot open file dialog: %w", err)
+	}
+	if path == "" {
+		return StartupFile{}, nil
+	}
+
+	file, err := readFile(path)
+	if err != nil {
+		return StartupFile{}, err
+	}
+
+	a.mu.Lock()
+	a.filePath = path
+	a.mu.Unlock()
+
+	return file, nil
+}
+
+// SaveFileAs shows a native save-file dialog and writes the editor buffer to
+// the chosen path. Returns an empty string if the user cancels.
+func (a *App) SaveFileAs(content string) (string, error) {
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+
+	if ctx == nil {
+		return "", errors.New("application context is not ready")
+	}
+
+	path, err := runtime.SaveFileDialog(ctx, runtime.SaveDialogOptions{
+		Title:           "Save Markdown File",
+		DefaultFilename: "untitled.md",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Markdown Files (*.md, *.markdown)", Pattern: "*.md;*.markdown"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("cannot open save dialog: %w", err)
+	}
+	if path == "" {
+		return "", nil
+	}
+
+	if err := a.SaveFile(path, content); err != nil {
+		return "", err
+	}
+
+	a.mu.Lock()
+	a.filePath = path
+	a.mu.Unlock()
+
+	return path, nil
+}
+
+// Quit closes the application window.
+func (a *App) Quit() {
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+
+	if ctx != nil {
+		runtime.Quit(ctx)
+	}
+}
+
+func readFile(path string) (StartupFile, error) {
 	// Stat first so a directory produces a clear message instead of the
 	// platform-specific error that ReadFile would return.
 	info, err := os.Stat(path)
